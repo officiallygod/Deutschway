@@ -10,9 +10,25 @@
 
 import wordsData from '../data/words.json';
 
-const CACHE_PREFIX = 'dict_cache_v3_';
+const CACHE_PREFIX = 'dict_cache_v4_';
 const CACHE_TTL = 7 * 24 * 60 * 60 * 1000; // 7 days
 const memCache = new Map();
+
+// Auto-purge stale cache keys from previous iterations
+if (typeof localStorage !== 'undefined') {
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && (key.startsWith('dict_cache_v1_') || key.startsWith('dict_cache_v2_') || key.startsWith('dict_cache_v3_'))) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach(k => localStorage.removeItem(k));
+  } catch {
+    // ignore
+  }
+}
 
 // ─── Cache helpers ─────────────────────────────────────────────────────────
 function getCached(key) {
@@ -40,10 +56,9 @@ function setCache(key, data) {
 
 // ─── HTML & WikiLink Sanitizer ─────────────────────────────────────────────
 export function stripHtml(str) {
-  if (!str) return '';
-  // 1. Remove wiki markup and HTML tags thoroughly
+  if (!str || typeof str !== 'string') return '';
   let clean = str
-    .replace(/<[^>]+>/gi, '') // remove all HTML tags
+    .replace(/<[^>]*>/gi, '') // remove all HTML tags
     .replace(/\[\[(?:[^|\]]*\|)?([^\]]+)\]\]/g, '$1') // remove [[wiki|links]]
     .replace(/\{\{[^\}]+\}\}/g, '') // remove {{templates}}
     .replace(/&amp;/gi, '&')
@@ -55,17 +70,8 @@ export function stripHtml(str) {
     .replace(/&mdash;/gi, '—')
     .replace(/&ndash;/gi, '–');
 
-  // 2. Extra pass in browser DOM if available
-  if (typeof window !== 'undefined' && typeof DOMParser !== 'undefined') {
-    try {
-      const doc = new DOMParser().parseFromString(clean, 'text/html');
-      clean = doc.body.textContent || clean;
-    } catch {
-      // fallback to regex clean
-    }
-  }
-
-  // 3. Normalize whitespace
+  // Second pass regex to eliminate any malformed or double tags
+  clean = clean.replace(/<[^>]*>/gi, '');
   return clean.replace(/\s+/g, ' ').trim();
 }
 
@@ -117,36 +123,308 @@ export function wordMatches(wordEntry, query) {
   return false;
 }
 
-// ─── Local Word Lookup & Search ────────────────────────────────────────────
-// High-performance hashmap index for instant O(1) hover lookups
+// ─── Local Word Lookup & Instant Hover Word Bank ────────────────────────────
+export const COMMON_WORD_BANK = new Map([
+  // Pronouns & Articles (Explicitly requested: sie, das, ihn, etc.)
+  ['sie', 'she / they / you (formal)'],
+  ['das', 'the (neuter) / that'],
+  ['der', 'the (masculine)'],
+  ['die', 'the (feminine / plural)'],
+  ['ihn', 'him (accusative)'],
+  ['ihm', 'him (dative)'],
+  ['ihr', 'her / their / you all'],
+  ['ihnen', 'them / to them'],
+  ['mich', 'me (accusative)'],
+  ['mir', 'me (dative)'],
+  ['dich', 'you (accusative)'],
+  ['dir', 'you (dative)'],
+  ['uns', 'us'],
+  ['euch', 'you all'],
+  ['ich', 'I'],
+  ['du', 'you (informal)'],
+  ['er', 'he'],
+  ['es', 'it'],
+  ['wir', 'we'],
+  ['man', 'one / people / you'],
+
+  // High-frequency Verbs & Modals (Explicitly requested: kann, etc.)
+  ['kann', 'can / is able to'],
+  ['können', 'can / to be able to'],
+  ['konnte', 'could / was able to'],
+  ['muss', 'must / has to'],
+  ['müssen', 'must / to have to'],
+  ['musste', 'had to'],
+  ['will', 'wants to'],
+  ['wollen', 'to want'],
+  ['soll', 'should / is supposed to'],
+  ['sollen', 'should / to be supposed to'],
+  ['darf', 'may / is allowed to'],
+  ['dürfen', 'may / to be allowed to'],
+  ['ist', 'is'],
+  ['sind', 'are'],
+  ['war', 'was'],
+  ['waren', 'were'],
+  ['wird', 'becomes / will'],
+  ['werden', 'to become / will'],
+  ['wurde', 'became / was'],
+  ['hat', 'has'],
+  ['haben', 'to have'],
+  ['hatte', 'had'],
+  ['hatten', 'had'],
+  ['gibt', 'gives / there is'],
+  ['geben', 'to give'],
+  ['geht', 'goes / works'],
+  ['gehen', 'to go / walk'],
+  ['ging', 'went'],
+  ['kommt', 'comes'],
+  ['kommen', 'to come'],
+  ['kam', 'came'],
+  ['sieht', 'sees'],
+  ['sehen', 'to see'],
+  ['sah', 'saw'],
+  ['macht', 'makes / does'],
+  ['machen', 'to make / do'],
+  ['machte', 'made / did'],
+  ['weiß', 'knows (fact)'],
+  ['wissen', 'to know'],
+  ['wusste', 'knew'],
+  ['kennt', 'knows (person/place)'],
+  ['kennen', 'to know'],
+  ['steht', 'stands'],
+  ['stehen', 'to stand'],
+  ['stand', 'stood'],
+  ['liegt', 'lies / is located'],
+  ['liegen', 'to lie / be situated'],
+  ['lag', 'lay'],
+  ['sitzt', 'sits'],
+  ['sitzen', 'to sit'],
+  ['saß', 'sat'],
+  ['findet', 'finds'],
+  ['finden', 'to find'],
+  ['fand', 'found'],
+  ['bleibt', 'stays'],
+  ['bleiben', 'to stay'],
+  ['blieb', 'stayed'],
+  ['denkt', 'thinks'],
+  ['denken', 'to think'],
+  ['dachte', 'thought'],
+  ['bringt', 'brings'],
+  ['bringen', 'to bring'],
+  ['brachte', 'brought'],
+  ['sagt', 'says'],
+  ['sagen', 'to say'],
+  ['sagte', 'said'],
+  ['fährt', 'drives / travels'],
+  ['fahren', 'to drive / travel'],
+  ['fuhr', 'drove'],
+  ['hört', 'hears'],
+  ['hören', 'to hear'],
+  ['hörte', 'heard'],
+  ['hilft', 'helps'],
+  ['helfen', 'to help'],
+  ['half', 'helped'],
+  ['nimmt', 'takes'],
+  ['nehmen', 'to take'],
+  ['nahm', 'took'],
+  ['liest', 'reads'],
+  ['lesen', 'to read'],
+  ['schreibt', 'writes'],
+  ['schreiben', 'to write'],
+  ['schrieb', 'wrote'],
+  ['spricht', 'speaks'],
+  ['sprechen', 'to speak'],
+  ['sprach', 'spoke'],
+  ['drückt', 'presses / pushes'],
+  ['drücken', 'to press / push'],
+
+  // High-frequency Nouns (Explicitly requested: ziel, regal, etc.)
+  ['ziel', 'goal / target / destination'],
+  ['ziele', 'goals / targets'],
+  ['regal', 'shelf / bookcase'],
+  ['regale', 'shelves'],
+  ['alltag', 'everyday life / daily routine'],
+  ['leben', 'life / to live'],
+  ['zeit', 'time'],
+  ['jahr', 'year'],
+  ['jahre', 'years'],
+  ['tag', 'day'],
+  ['tage', 'days'],
+  ['woche', 'week'],
+  ['wochen', 'weeks'],
+  ['monat', 'month'],
+  ['monate', 'months'],
+  ['mensch', 'human / person'],
+  ['menschen', 'people / humans'],
+  ['mann', 'man'],
+  ['frau', 'woman / Mrs.'],
+  ['kind', 'child'],
+  ['kinder', 'children'],
+  ['freund', 'friend (male)'],
+  ['freunde', 'friends'],
+  ['freundin', 'friend (female)'],
+  ['haus', 'house / home'],
+  ['häuser', 'houses'],
+  ['stadt', 'city / town'],
+  ['städte', 'cities'],
+  ['land', 'country / land'],
+  ['länder', 'countries'],
+  ['arbeit', 'work / job'],
+  ['beruf', 'profession / occupation'],
+  ['geld', 'money'],
+  ['hand', 'hand'],
+  ['hände', 'hands'],
+  ['auge', 'eye'],
+  ['augen', 'eyes'],
+  ['kopf', 'head'],
+  ['weg', 'way / path'],
+  ['wege', 'ways / paths'],
+  ['idee', 'idea'],
+  ['ideen', 'ideas'],
+  ['frage', 'question'],
+  ['fragen', 'questions / to ask'],
+  ['antwort', 'answer'],
+  ['antworten', 'answers / to reply'],
+  ['beispiel', 'example'],
+  ['beispiele', 'examples'],
+  ['problem', 'problem'],
+  ['probleme', 'problems'],
+  ['wasser', 'water'],
+  ['buch', 'book'],
+  ['bücher', 'books'],
+  ['tisch', 'table'],
+  ['stuhl', 'chair'],
+  ['zimmer', 'room'],
+  ['fenster', 'window'],
+  ['tür', 'door'],
+  ['auto', 'car'],
+  ['straße', 'street'],
+  ['zug', 'train'],
+  ['taste', 'button / key'],
+  ['tasten', 'buttons / keys'],
+  ['knopf', 'button / knob'],
+  ['autor', 'author'],
+  ['autoren', 'authors'],
+  ['roman', 'novel'],
+
+  // Adjectives, Adverbs & Particles
+  ['gut', 'good / well'],
+  ['besser', 'better'],
+  ['beste', 'best'],
+  ['schlecht', 'bad'],
+  ['groß', 'big / large / tall'],
+  ['klein', 'small / little'],
+  ['neu', 'new'],
+  ['alt', 'old'],
+  ['schnell', 'fast / quick'],
+  ['langsam', 'slow'],
+  ['schön', 'beautiful / nice'],
+  ['wichtig', 'important'],
+  ['einfach', 'simple / easy'],
+  ['schwer', 'heavy / difficult'],
+  ['richtig', 'correct / right'],
+  ['falsch', 'wrong / incorrect'],
+  ['klar', 'clear'],
+  ['oft', 'often'],
+  ['immer', 'always'],
+  ['nie', 'never'],
+  ['manchmal', 'sometimes'],
+  ['heute', 'today'],
+  ['morgen', 'tomorrow / morning'],
+  ['gestern', 'yesterday'],
+  ['jetzt', 'now'],
+  ['hier', 'here'],
+  ['dort', 'there'],
+  ['da', 'there / here'],
+  ['sehr', 'very'],
+  ['viel', 'much / a lot'],
+  ['viele', 'many'],
+  ['wenig', 'little / few'],
+  ['mehr', 'more'],
+  ['ganz', 'whole / quite'],
+  ['wirklich', 'really / truly'],
+  ['schon', 'already'],
+  ['noch', 'still / yet'],
+  ['auch', 'also / too'],
+  ['nur', 'only / just'],
+  ['nicht', 'not'],
+  ['kein', 'no / none'],
+  ['keine', 'no / none (fem/pl)'],
+  ['keinen', 'no (acc masc)'],
+  ['bitte', 'please'],
+  ['danke', 'thank you'],
+  ['gern', 'gladly'],
+  ['gerne', 'gladly'],
+  ['zusammen', 'together'],
+  ['allein', 'alone'],
+  ['vielleicht', 'maybe / perhaps'],
+  ['genau', 'exactly'],
+
+  // Prepositions & Connectors
+  ['mit', 'with (dative)'],
+  ['ohne', 'without (accusative)'],
+  ['für', 'for (accusative)'],
+  ['gegen', 'against (accusative)'],
+  ['durch', 'through (accusative)'],
+  ['um', 'around / at (time)'],
+  ['von', 'from / of (dative)'],
+  ['zu', 'to / at (dative)'],
+  ['nach', 'to / after (dative)'],
+  ['bei', 'at / with (dative)'],
+  ['aus', 'out of / from (dative)'],
+  ['seit', 'since (dative)'],
+  ['in', 'in / into'],
+  ['an', 'at / on'],
+  ['auf', 'on / onto'],
+  ['über', 'over / about'],
+  ['unter', 'under / below'],
+  ['vor', 'before / in front of'],
+  ['hinter', 'behind'],
+  ['neben', 'next to / beside'],
+  ['zwischen', 'between'],
+  ['und', 'and'],
+  ['oder', 'or'],
+  ['aber', 'but / however'],
+  ['denn', 'because / for'],
+  ['weil', 'because'],
+  ['wenn', 'if / when'],
+  ['dass', 'that (conjunction)'],
+  ['ob', 'whether / if'],
+  ['als', 'than / when / as'],
+  ['wie', 'how / like / as']
+]);
+
+// Auto-seed COMMON_WORD_BANK from wordsData
+for (const w of wordsData) {
+  const bare = w.word.replace(/^(der|die|das)\s+/i, '').toLowerCase();
+  if (!COMMON_WORD_BANK.has(bare)) {
+    COMMON_WORD_BANK.set(bare, w.translation);
+  }
+}
+
+export function getWordMeaning(word) {
+  if (!word) return null;
+  const raw = word.toLowerCase().trim();
+  const bare = raw.replace(/^(der|die|das)\s+/i, '');
+  const norm = normalizeGerman(bare);
+
+  if (COMMON_WORD_BANK.has(bare)) return COMMON_WORD_BANK.get(bare);
+  if (COMMON_WORD_BANK.has(raw)) return COMMON_WORD_BANK.get(raw);
+  if (COMMON_WORD_BANK.has(norm)) return COMMON_WORD_BANK.get(norm);
+
+  const found = wordsData.find(w => {
+    const b = w.word.replace(/^(der|die|das)\s+/i, '').toLowerCase();
+    return b === bare || b === norm || w.word.toLowerCase() === raw;
+  });
+
+  return found ? found.translation : null;
+}
+
 const VOCAB_MAP = new Map();
 for (const w of wordsData) {
   const bare = w.word.replace(/^(der|die|das)\s+/i, '').toLowerCase();
   VOCAB_MAP.set(bare, w);
   VOCAB_MAP.set(w.word.toLowerCase(), w);
   VOCAB_MAP.set(normalizeGerman(bare), w);
-}
-
-// Common German function words that must never trigger hover popovers
-const STOP_WORDS = new Set([
-  'ich', 'du', 'er', 'sie', 'es', 'wir', 'ihr', 'mich', 'dich', 'ihn', 'uns', 'euch', 'ihnen',
-  'mein', 'meine', 'meinen', 'dein', 'deine', 'sein', 'seine', 'ihr', 'ihre', 'unser', 'unsere', 'euer',
-  'der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer', 'eines',
-  'und', 'oder', 'aber', 'denn', 'sondern', 'dass', 'weil', 'wenn', 'als', 'ob',
-  'wie', 'was', 'wo', 'wann', 'warum', 'wer', 'wen', 'wem', 'wohin', 'woher',
-  'im', 'in', 'an', 'auf', 'aus', 'bei', 'mit', 'nach', 'seit', 'von', 'zu', 'über', 'unter', 'vor', 'zwischen',
-  'durch', 'für', 'gegen', 'ohne', 'um', 'bis', 'ab',
-  'nicht', 'nur', 'auch', 'so', 'sehr', 'viel', 'viele', 'mehr', 'gut', 'schon', 'noch', 'hier', 'da', 'dort',
-  'jetzt', 'heute', 'morgen', 'gestern', 'immer', 'nie', 'oft', 'etwas', 'nichts', 'alles', 'alle',
-  'ist', 'sind', 'war', 'waren', 'wird', 'werden', 'wurde', 'hat', 'haben', 'hatte', 'kann', 'können', 'muss', 'müssen',
-  'will', 'wollen', 'soll', 'sollen', 'darf', 'dürfen', 'bitte', 'ja', 'nein', 'man'
-]);
-
-export function isHoverableVocabWord(word) {
-  if (!word || word.length < 3) return false;
-  const lower = word.toLowerCase();
-  if (STOP_WORDS.has(lower)) return false;
-  return VOCAB_MAP.has(lower) || VOCAB_MAP.has(normalizeGerman(lower));
 }
 
 export function findLocalWord(query) {
@@ -509,7 +787,8 @@ export async function lookupWord(query, lang = 'de') {
       for (const def of group.defs) {
         for (const ex of def.examples) {
           const cleanEx = stripHtml(ex);
-          if (cleanEx && cleanEx.length > 5 && !additionalExamples.includes(cleanEx)) {
+          const isSingleWord = !cleanEx.includes(' ') || cleanEx.toLowerCase() === bareWord.toLowerCase();
+          if (cleanEx && cleanEx.length > 8 && !isSingleWord && !additionalExamples.includes(cleanEx)) {
             additionalExamples.push(cleanEx);
           }
         }

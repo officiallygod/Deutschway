@@ -26,7 +26,8 @@ class ApiService {
     let currentDaily = JSON.parse(localStorage.getItem(STORAGE_KEYS.CURRENT_DAILY) || 'null');
     let showWelcomeBack = false;
     
-    if (lastVisit !== today || !currentDaily || !currentDaily[0] || !currentDaily[0].synonyms) {
+    const hasLegacyDummy = currentDaily && Array.isArray(currentDaily) && currentDaily.some(w => w.example && w.example.includes('Ich brauche'));
+    if (lastVisit !== today || !currentDaily || !currentDaily[0] || !currentDaily[0].synonyms || hasLegacyDummy) {
       // It's a new day (or legacy cache detected), pick 5 new words
       let seenIndices = JSON.parse(localStorage.getItem(STORAGE_KEYS.SEEN_INDICES) || '[]');
       let availableIndices = wordsData.map((_, i) => i).filter(i => !seenIndices.includes(i));
@@ -51,6 +52,13 @@ class ApiService {
         if (diffDays > 1) localStorage.setItem(STORAGE_KEYS.STREAK, '0');
         if (diffDays >= 7) showWelcomeBack = true;
       }
+    } else {
+      // Sync fresh data from wordsData in case examples or translations were enhanced
+      currentDaily = currentDaily.map(w => {
+        const fresh = wordsData.find(d => d.word === w.word);
+        return fresh ? { ...fresh, originalIndex: w.originalIndex } : w;
+      });
+      localStorage.setItem(STORAGE_KEYS.CURRENT_DAILY, JSON.stringify(currentDaily));
     }
     
     // We should also check on normal loads if diffDays >= 7 was triggered, but we only want to show it once. 

@@ -9,6 +9,7 @@ import FunFactWidget from './components/FunFactWidget';
 import DictionaryPage from './components/DictionaryPage';
 import WalkthroughModal, { WALKTHROUGH_STORAGE_KEY } from './components/WalkthroughModal';
 import StatsSkeleton from './components/StatsSkeleton';
+import { lookupWord } from './services/dictionaryService';
 
 const StatsModal = React.lazy(() => import('./components/StatsModal'));
 
@@ -111,10 +112,16 @@ function App() {
     if (isRevisionMode) exitRevisionMode();
   };
 
-  const handleOpenDictionaryWord = (entry) => {
-    setDictSelectedWord(entry);
+  const handleOpenDictionaryWord = async (entry) => {
+    setDictSelectedWord({ loading: true, word: entry.word });
     setPage(PAGE.DICTIONARY);
     setSidebarOpen(false);
+    try {
+      const fullDetail = await lookupWord(entry.word);
+      setDictSelectedWord(fullDetail || entry);
+    } catch {
+      setDictSelectedWord(entry);
+    }
   };
 
   if (loading) {
@@ -314,29 +321,21 @@ function App() {
               </motion.button>
             )}
 
-            {/* Quick Dictionary Toggle Button with Badge */}
-            <motion.button
-              whileTap={{ scale: 0.9 }}
-              onClick={() => {
-                if (page === PAGE.DICTIONARY) {
-                  openHome();
-                } else {
-                  openDictionary();
-                }
-              }}
-              className={`flex items-center gap-2 px-3.5 h-11 backdrop-blur-md rounded-full shadow-sm transition-all cursor-pointer ${
-                page === PAGE.DICTIONARY
-                  ? 'bg-primary text-white shadow-md'
-                  : 'bg-white/60 dark:bg-white/10 text-foreground hover:bg-black/5 dark:hover:bg-white/20'
-              }`}
-              aria-label="Wörterbuch umschalten"
-              title="Wörterbuch öffnen"
-            >
-              <BookOpen size={19} />
-              <span className="text-xs font-bold hidden sm:inline">
-                {page === PAGE.DICTIONARY ? 'Lektion' : 'Wörterbuch'}
-              </span>
-            </motion.button>
+            {/* Quick Dictionary Toggle Button with Badge (Only shown outside of dictionary to avoid header collisions) */}
+            {page !== PAGE.DICTIONARY && (
+              <motion.button
+                whileTap={{ scale: 0.9 }}
+                onClick={openDictionary}
+                className="flex items-center gap-2 px-3.5 h-11 backdrop-blur-md rounded-full shadow-sm transition-all cursor-pointer bg-white/60 dark:bg-white/10 text-foreground hover:bg-black/5 dark:hover:bg-white/20"
+                aria-label="Wörterbuch öffnen"
+                title="Wörterbuch öffnen"
+              >
+                <BookOpen size={19} />
+                <span className="text-xs font-bold hidden sm:inline">
+                  Wörterbuch
+                </span>
+              </motion.button>
+            )}
           </div>
 
           <div className="right-controls flex items-center gap-3">
@@ -344,7 +343,7 @@ function App() {
           </div>
         </div>
 
-        {/* Dynamic Responsive Container (Clean, Centered, No Overlaps) */}
+        {/* Dynamic Responsive Container (Clean, Centered, No Overlaps, 2-Columns on wide screen) */}
         <AnimatePresence mode="wait">
           <motion.div
             key={page}
@@ -352,7 +351,13 @@ function App() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.22, ease: 'easeOut' }}
-            className="w-full max-w-[840px] flex flex-col gap-6 z-10 mx-auto px-4 sm:px-6 my-auto"
+            className={`w-full ${
+              page === PAGE.DICTIONARY && dictSelectedWord
+                ? 'max-w-6xl'
+                : page === PAGE.DICTIONARY
+                ? 'max-w-3xl'
+                : 'max-w-[840px]'
+            } flex flex-col gap-6 z-10 mx-auto px-3 sm:px-6 my-auto`}
           >
             {renderMainContent()}
           </motion.div>

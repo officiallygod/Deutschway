@@ -234,10 +234,10 @@ const DictionaryPage = ({
     return [...cats.verbs.slice(0, 5), ...cats.der.slice(0, 4), ...cats.die.slice(0, 4), ...cats.das.slice(0, 4)];
   }, [activeFilter]);
 
-  // If a word is selected, show its full detail page
+  // If a word is selected, show its full detail page (spans 2-columns on desktop)
   if (selectedWord) {
     return (
-      <div className="w-full max-w-3xl mx-auto px-2 sm:px-0">
+      <div className="w-full max-w-6xl mx-auto px-1 sm:px-0">
         <DictionaryDetail
           wordData={selectedWord}
           onBack={() => setSelectedWord(null)}
@@ -253,11 +253,8 @@ const DictionaryPage = ({
       {/* Top Header */}
       <div className="flex items-center justify-between w-full">
         <div>
-          <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-foreground flex items-center gap-2.5">
-            <span>Wörterbuch</span>
-            <span className="p-1 rounded-xl bg-primary/10 text-primary">
-              <BookOpen size={20} />
-            </span>
+          <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-foreground">
+            Wörterbuch
           </h1>
           <p className="text-xs sm:text-sm text-foreground/50 mt-1 font-medium">
             Deutsche Wörter mit Bedeutungen, Formen und Beispielsätzen
@@ -392,16 +389,50 @@ const DictionaryPage = ({
           </>
         ) : (
           <>
-            <div className="text-xs font-bold uppercase tracking-wider text-foreground/45 px-1">
-              {activeFilter === 'all' ? 'Empfohlene Wörter' : 'Ausgewählte Wörter'}
-            </div>
-            {featured.map((w, i) => (
-              <WordItem
-                key={`${w.word}-${i}`}
-                wordEntry={w}
-                onClick={() => handleSelectWord(w)}
-              />
-            ))}
+            {activeFilter === 'all' ? (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="glass rounded-3xl p-6 sm:p-8 flex flex-col items-center text-center gap-3 w-full border border-black/[0.04] dark:border-white/[0.05] shadow-sm mt-3"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center text-primary mb-1">
+                  <BookOpen size={24} />
+                </div>
+                <h3 className="text-base sm:text-lg font-bold text-foreground">
+                  Entdecke deutsche Wörter
+                </h3>
+                <p className="text-xs sm:text-sm text-foreground/60 max-w-md leading-relaxed">
+                  Tippe einen Begriff ein, um Konjugation, Deklination (alle 4 Fälle) und authentische Beispielsätze sofort abzurufen.
+                </p>
+                <div className="flex flex-wrap gap-2 justify-center pt-2">
+                  {['Alltag', 'lernen', 'drücken', 'Erfolg', 'verstehen'].map(sample => (
+                    <button
+                      key={sample}
+                      onClick={() => {
+                        setQuery(sample);
+                        handleSelectWord({ word: sample, translation: '' });
+                      }}
+                      className="px-3.5 py-1.5 glass rounded-xl text-xs font-semibold text-foreground/75 hover:text-primary hover:border-primary/40 transition-all cursor-pointer shadow-sm"
+                    >
+                      {sample}
+                    </button>
+                  ))}
+                </div>
+              </motion.div>
+            ) : (
+              <div className="w-full flex flex-col gap-2.5">
+                <div className="text-xs font-bold uppercase tracking-wider text-foreground/45 px-1">
+                  {activeFilter === 'verbs' ? 'Verben' : `Nomen mit ${activeFilter}`}
+                </div>
+                {featured.slice(0, 10).map((w, i) => (
+                  <WordItem
+                    key={`${w.word}-${i}`}
+                    wordEntry={w}
+                    onClick={() => handleSelectWord(w)}
+                  />
+                ))}
+              </div>
+            )}
           </>
         )}
       </div>

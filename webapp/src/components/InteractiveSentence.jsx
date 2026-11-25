@@ -1,69 +1,37 @@
 import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Volume2, BookOpen } from 'lucide-react';
-import { playAudio } from '../utils/audioService';
-import { findLocalWord, stripHtml, isHoverableVocabWord } from '../services/dictionaryService';
+import { stripHtml, getWordMeaning } from '../services/dictionaryService';
 
-const WordBubble = ({ entry, onSelectWord }) => {
+const WordTooltip = ({ word, meaning }) => {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 6, scale: 0.96 }}
+      initial={{ opacity: 0, y: 4, scale: 0.95 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: 6, scale: 0.96 }}
-      transition={{ duration: 0.15, ease: 'easeOut' }}
-      className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-50 p-3 rounded-2xl glass shadow-2xl border border-white/20 dark:border-white/10 flex flex-col gap-1.5 min-w-[200px] max-w-[280px] text-left cursor-default backdrop-blur-xl"
-      onClick={(e) => e.stopPropagation()}
+      exit={{ opacity: 0, y: 4, scale: 0.95 }}
+      transition={{ duration: 0.12, ease: 'easeOut' }}
+      className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 px-2.5 py-1 rounded-xl glass shadow-xl border border-white/20 dark:border-white/10 text-xs font-semibold text-foreground whitespace-nowrap pointer-events-none backdrop-blur-xl"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-extrabold text-sm text-foreground truncate">{entry.word}</span>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            playAudio(entry.word);
-          }}
-          className="p-1 text-primary hover:bg-primary/10 rounded-lg transition-colors flex-shrink-0 cursor-pointer"
-          title="Aussprache anhören"
-        >
-          <Volume2 size={14} />
-        </button>
-      </div>
-
-      <div className="text-xs text-foreground/75 font-medium leading-tight">
-        {entry.translation}
-      </div>
-
-      {onSelectWord && (
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelectWord(entry);
-          }}
-          className="mt-1 flex items-center justify-center gap-1.5 py-1 px-2.5 rounded-xl bg-primary text-white text-[11px] font-bold shadow-sm hover:opacity-95 transition-all cursor-pointer"
-        >
-          <BookOpen size={11} />
-          <span>Im Wörterbuch öffnen</span>
-        </button>
-      )}
-
-      {/* Triangle pointer */}
-      <div className="absolute top-full left-1/2 -translate-x-1/2 border-[5px] border-solid border-transparent border-t-white/80 dark:border-t-black/60 pointer-events-none" />
+      <span className="font-extrabold text-primary mr-1.5">{word}:</span>
+      <span className="text-foreground/90 font-medium">{meaning}</span>
+      {/* Downward subtle pointer */}
+      <div className="absolute top-full left-1/2 -translate-x-1/2 border-[4px] border-solid border-transparent border-t-white/80 dark:border-t-black/60 pointer-events-none" />
     </motion.div>
   );
 };
 
-const InteractiveWord = ({ text, entry, onSelectWord }) => {
-  const [open, setOpen] = useState(false);
+const HoverWord = ({ text, meaning }) => {
+  const [isHovered, setIsHovered] = useState(false);
 
   return (
     <span
-      className="relative inline-block cursor-pointer font-medium text-foreground hover:text-primary transition-colors hover:underline underline-offset-4 decoration-primary/40 px-0.5"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onClick={() => setOpen((o) => !o)}
+      className="relative inline-block cursor-help font-medium px-1 py-0.5 my-0.5 rounded-md bg-primary/10 hover:bg-primary/20 text-foreground transition-colors"
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      onClick={() => setIsHovered((prev) => !prev)}
     >
       {text}
       <AnimatePresence>
-        {open && <WordBubble entry={entry} onSelectWord={onSelectWord} />}
+        {isHovered && <WordTooltip word={text} meaning={meaning} />}
       </AnimatePresence>
     </span>
   );
@@ -71,16 +39,19 @@ const InteractiveWord = ({ text, entry, onSelectWord }) => {
 
 /**
  * InteractiveSentence
- * Clean, professional German sentence renderer with:
- * - Subtle highlight on the target word
- * - Hover / tap tooltips ONLY on true vocabulary words from hashmap (no pronouns, no sentence starters)
- * - Audio pronunciation and dictionary jump
+ * Renders German sentences with:
+ * - Clear highlight on the target word being learned
+ * - Subtle interactive highlight on any word that has a known translation in our comprehensive word-bank
+ * - Instant, lightweight meaning tooltip on hover (no links, no clutter, no API calls)
  */
-const InteractiveSentence = ({ text, mainWord, onSelectWord }) => {
+const InteractiveSentence = ({ text, mainWord }) => {
   const clean = useMemo(() => stripHtml(text || ''), [text]);
-  const mainBare = useMemo(() => mainWord?.replace(/^(der|die|das)\s+/i, '').trim().toLowerCase() || '', [mainWord]);
+  const mainBare = useMemo(
+    () => mainWord?.replace(/^(der|die|das)\s+/i, '').trim().toLowerCase() || '',
+    [mainWord]
+  );
 
-  // Tokenize words vs punctuation
+  // Tokenize words and non-words
   const tokens = useMemo(() => {
     const result = [];
     const re = /([A-ZÄÖÜa-zäöüß]+(?:-[A-ZÄÖÜa-zäöüß]+)*)|([^A-ZÄÖÜa-zäöüß]+)/g;
@@ -92,34 +63,28 @@ const InteractiveSentence = ({ text, mainWord, onSelectWord }) => {
   }, [clean]);
 
   return (
-    <span>
+    <span className="leading-relaxed">
       {tokens.map((tok, i) => {
         if (!tok.isWord) return <span key={i}>{tok.text}</span>;
 
         const lower = tok.text.toLowerCase();
 
-        // Main target word: elegant highlight
+        // Target main word: distinct gold/amber badge
         if (mainBare && lower === mainBare) {
           return (
-            <mark key={i} className="bg-amber-300/35 dark:bg-amber-400/25 text-inherit font-semibold rounded px-1 py-0.5 not-italic">
+            <mark
+              key={i}
+              className="bg-amber-300/40 dark:bg-amber-400/30 text-inherit font-bold rounded-md px-1.5 py-0.5 mx-0.5 not-italic"
+            >
               {tok.text}
             </mark>
           );
         }
 
-        // Check if this token is a genuine vocabulary word from our hashmap (and not a stop word)
-        if (isHoverableVocabWord(tok.text)) {
-          const entry = findLocalWord(tok.text);
-          if (entry && entry.word.toLowerCase() !== mainWord?.toLowerCase()) {
-            return (
-              <InteractiveWord
-                key={i}
-                text={tok.text}
-                entry={entry}
-                onSelectWord={onSelectWord}
-              />
-            );
-          }
+        // Look up meaning in the comprehensive fast word bank
+        const meaning = getWordMeaning(tok.text);
+        if (meaning) {
+          return <HoverWord key={i} text={tok.text} meaning={meaning} />;
         }
 
         return <span key={i}>{tok.text}</span>;

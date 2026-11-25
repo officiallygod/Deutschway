@@ -188,27 +188,37 @@ const Sidebar = React.memo(({
             </div>
           </div>
 
-          {/* Secondary utilities row: theme & tour */}
-          <div className="flex items-center justify-between text-xs text-foreground/50 pt-1 px-1">
+          {/* Secondary utilities row: Tour & Dedicated Theme Switch */}
+          <div className="flex items-center justify-between text-xs text-foreground/60 pt-2 border-t border-black/[0.04] dark:border-white/[0.05] px-1">
             <button
               onClick={() => {
                 onOpenWalkthrough?.();
                 setShowCalendarPopup(false);
               }}
-              className="flex items-center gap-1.5 hover:text-foreground transition-colors cursor-pointer text-xs font-semibold"
-              title="Einführungstour"
+              className="flex items-center gap-2 hover:text-foreground transition-colors cursor-pointer text-xs font-semibold"
+              title="Einführungstour öffnen"
             >
-              <HelpCircle size={14} />
-              <span>Hilfe &amp; Tour</span>
+              <HelpCircle size={15} />
+              <span>Tour &amp; Hilfe</span>
             </button>
 
             <button
               onClick={toggleTheme}
-              className="flex items-center gap-1.5 hover:text-foreground transition-colors cursor-pointer text-xs font-semibold"
-              aria-label="Theme wechseln"
+              className="flex items-center gap-1.5 px-3 py-1.5 glass rounded-xl text-xs font-bold text-foreground/80 hover:text-foreground transition-all cursor-pointer shadow-sm hover:border-primary/30"
+              aria-label="Design umschalten"
+              title={theme === 'light' ? 'Zu Dunkelmodus wechseln' : 'Zu Hellmodus wechseln'}
             >
-              {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
-              <span>{theme === 'light' ? 'Dunkel' : 'Hell'}</span>
+              {theme === 'light' ? (
+                <>
+                  <Moon size={13} className="text-primary" />
+                  <span>Dunkel</span>
+                </>
+              ) : (
+                <>
+                  <Sun size={13} className="text-amber-400" />
+                  <span>Hell</span>
+                </>
+              )}
             </button>
           </div>
 

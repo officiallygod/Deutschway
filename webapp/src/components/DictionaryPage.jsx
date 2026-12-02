@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import {
   getSuggestions, searchWords, lookupWord, getWordOfDay,
-  getFeaturedByCategory
+  getFeaturedByCategory, searchWiktionaryTitles
 } from '../services/dictionaryService';
 import DictionaryDetail from './DictionaryDetail';
 
@@ -16,13 +16,15 @@ const GENDER_CONFIG = {
   feminine:  { bg: 'bg-pink-100 dark:bg-pink-900/30', text: 'text-pink-700 dark:text-pink-300', dot: '#ff2d55', label: 'die' },
   neuter:    { bg: 'bg-emerald-100 dark:bg-emerald-900/30', text: 'text-emerald-700 dark:text-emerald-300', dot: '#34c759', label: 'das' },
   verb:      { bg: 'bg-amber-100 dark:bg-amber-900/30', text: 'text-amber-700 dark:text-amber-300', dot: '#ff9500', label: 'Verb' },
+  word:      { bg: 'bg-slate-100 dark:bg-slate-800/60', text: 'text-slate-700 dark:text-slate-300', dot: '#8e8e93', label: 'Wort' },
 };
 
 function getWordGender(word) {
   if (/^der\s/i.test(word)) return GENDER_CONFIG.masculine;
   if (/^die\s/i.test(word)) return GENDER_CONFIG.feminine;
   if (/^das\s/i.test(word)) return GENDER_CONFIG.neuter;
-  return GENDER_CONFIG.verb;
+  if (/(en|ern|eln)$/i.test(word.trim())) return GENDER_CONFIG.verb;
+  return GENDER_CONFIG.word;
 }
 
 // ─── Language Selector (With Guaranteed Click-Outside Dismiss) ───────────────
@@ -146,11 +148,12 @@ const DictionaryPage = ({
   const selectedWord = propSelectedWord !== undefined ? propSelectedWord : internalSelectedWord;
   const setSelectedWord = propSetSelectedWord || setInternalSelectedWord;
 
+  const [wordHistory, setWordHistory] = useState([]);
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [results, setResults] = useState([]);
-  const [hasSearched, setHasSearched] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [sugLoading, setSugLoading] = useState(false);
   const [activeFilter, setActiveFilter] = useState('all');
   const [lang, setLang] = useState('de');
 
@@ -158,37 +161,47 @@ const DictionaryPage = ({
   const suggestionsRef = useRef(null);
   const debounceRef = useRef(null);
 
-  // Instant suggestions (60ms)
+  // Instant local suggestions (60ms) + Live title search fallback (180ms) in a single sleek dropdown
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (!query.trim()) {
+    const trimmed = query.trim();
+    setActiveIndex(-1);
+    if (!trimmed) {
       setSuggestions([]);
       setShowSuggestions(false);
+      setSugLoading(false);
       return;
     }
-    debounceRef.current = setTimeout(() => {
-      const s = getSuggestions(query, 6);
-      setSuggestions(s);
-      setShowSuggestions(s.length > 0);
-    }, 60);
 
-    return () => clearTimeout(debounceRef.current);
-  }, [query]);
+    let cancelled = false;
+    debounceRef.current = setTimeout(async () => {
+      const localSugs = getSuggestions(trimmed, 6);
+      setSuggestions(localSugs);
+      setShowSuggestions(true);
 
-  // Full search results as user types (150ms)
-  useEffect(() => {
-    if (!query.trim()) {
-      setResults([]);
-      setHasSearched(false);
-      return;
-    }
-    const t = setTimeout(() => {
-      const r = searchWords(query, 25);
-      setResults(r);
-      setHasSearched(true);
-    }, 150);
+      if (localSugs.length < 5 && trimmed.length >= 2) {
+        setSugLoading(true);
+        const wiktSugs = await searchWiktionaryTitles(trimmed, 8);
+        if (cancelled) return;
+        setSugLoading(false);
+        const seen = new Set(localSugs.map(s => s.word.toLowerCase()));
+        const merged = [...localSugs];
+        for (const ws of wiktSugs) {
+          if (!seen.has(ws.word.toLowerCase())) {
+            seen.add(ws.word.toLowerCase());
+            merged.push(ws);
+          }
+        }
+        setSuggestions(merged.slice(0, 8));
+      } else {
+        setSugLoading(false);
+      }
+    }, 80);
 
-    return () => clearTimeout(t);
+    return () => {
+      cancelled = true;
+      clearTimeout(debounceRef.current);
+    };
   }, [query]);
 
   // Click outside to close autocomplete dropdown
@@ -203,11 +216,29 @@ const DictionaryPage = ({
   }, []);
 
   const handleSelectWord = useCallback(async (wordEntry) => {
+    if (selectedWord && !selectedWord.loading) {
+      setWordHistory(prev => [...prev, selectedWord]);
+    }
     setSelectedWord({ loading: true, word: wordEntry.word });
     setShowSuggestions(false);
     const detail = await lookupWord(wordEntry.word, lang);
     setSelectedWord(detail);
-  }, [lang, setSelectedWord]);
+  }, [lang, selectedWord, setSelectedWord]);
+
+  const handleBack = useCallback(() => {
+    if (wordHistory.length > 0) {
+      const prevWord = wordHistory[wordHistory.length - 1];
+      setWordHistory(prev => prev.slice(0, -1));
+      setSelectedWord(prevWord);
+    } else {
+      setSelectedWord(null);
+    }
+  }, [wordHistory, setSelectedWord]);
+
+  const handleDictHome = useCallback(() => {
+    setWordHistory([]);
+    setSelectedWord(null);
+  }, [setSelectedWord]);
 
   const handleSelectSuggestion = (s) => {
     setQuery(s.word.replace(/^(der|die|das)\s+/i, ''));
@@ -217,10 +248,9 @@ const DictionaryPage = ({
 
   const clearSearch = () => {
     setQuery('');
-    setResults([]);
-    setHasSearched(false);
     setSuggestions([]);
     setShowSuggestions(false);
+    setActiveIndex(-1);
     inputRef.current?.focus();
   };
 
@@ -240,7 +270,8 @@ const DictionaryPage = ({
       <div className="w-full max-w-6xl mx-auto px-1 sm:px-0">
         <DictionaryDetail
           wordData={selectedWord}
-          onBack={() => setSelectedWord(null)}
+          onBack={handleBack}
+          onHome={handleDictHome}
           onSelectWord={handleSelectWord}
         />
       </div>
@@ -273,10 +304,28 @@ const DictionaryPage = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') setShowSuggestions(false);
+              if (e.key === 'Escape') {
+                setShowSuggestions(false);
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setShowSuggestions(true);
+                setActiveIndex(prev => (suggestions.length ? (prev + 1) % suggestions.length : -1));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActiveIndex(prev => (suggestions.length ? (prev - 1 + suggestions.length) % suggestions.length : -1));
+              } else if (e.key === 'Enter' && query.trim()) {
+                setShowSuggestions(false);
+                if (activeIndex >= 0 && suggestions[activeIndex]) {
+                  handleSelectSuggestion(suggestions[activeIndex]);
+                } else if (suggestions.length > 0) {
+                  handleSelectSuggestion(suggestions[0]);
+                } else {
+                  handleSelectWord({ word: query.trim(), translation: '' });
+                }
+              }
             }}
             onFocus={() => {
-              if (suggestions.length > 0) setShowSuggestions(true);
+              if (query.trim()) setShowSuggestions(true);
             }}
             placeholder="Wort suchen · z.B. Alltag, lernen, Haus, ü..."
             className="flex-1 bg-transparent border-none outline-none text-foreground placeholder-foreground/35 text-base font-medium"
@@ -300,140 +349,133 @@ const DictionaryPage = ({
           </AnimatePresence>
         </div>
 
-        {/* Autocomplete Dropdown (Closes on outside click) */}
+        {/* Sleek Autocomplete Dropdown (Single search interface, no duplicate cards) */}
         <AnimatePresence>
-          {showSuggestions && suggestions.length > 0 && (
+          {showSuggestions && query.trim() && (
             <motion.div
               ref={suggestionsRef}
-              initial={{ opacity: 0, y: -4, scale: 0.98 }}
+              initial={{ opacity: 0, y: -4, scale: 0.985 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -4, scale: 0.98 }}
-              transition={{ duration: 0.12 }}
-              className="absolute top-full left-0 right-0 mt-2 glass rounded-2xl overflow-hidden z-50 shadow-2xl divide-y divide-black/[0.04] dark:divide-white/[0.04] border border-white/20 dark:border-white/10 backdrop-blur-2xl"
+              exit={{ opacity: 0, y: -4, scale: 0.985 }}
+              transition={{ duration: 0.14 }}
+              className="absolute top-full left-0 right-0 mt-2 glass rounded-2xl overflow-hidden z-50 shadow-2xl divide-y divide-black/[0.04] dark:divide-white/[0.04] border border-white/25 dark:border-white/10 backdrop-blur-2xl"
             >
-              {suggestions.map((s, i) => {
-                const g = getWordGender(s.word);
-                const bare = s.word.replace(/^(der|die|das)\s+/i, '');
-                return (
-                  <button
-                    key={`${s.word}-${i}`}
-                    onClick={() => handleSelectSuggestion(s)}
-                    className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-primary/10 transition-colors cursor-pointer"
-                  >
-                    <Search size={14} className="text-foreground/40 flex-shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <span className="text-sm font-bold text-foreground">{bare}</span>
-                      <span className="text-xs text-foreground/50 ml-2 font-medium">{s.translation}</span>
-                    </div>
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${g.bg} ${g.text}`}>
-                      {g.label}
-                    </span>
-                  </button>
-                );
-              })}
+              {suggestions.length > 0 ? (
+                suggestions.map((s, i) => {
+                  const g = getWordGender(s.word);
+                  const bare = s.word.replace(/^(der|die|das)\s+/i, '');
+                  const isHighlighted = i === activeIndex;
+                  return (
+                    <button
+                      key={`${s.word}-${i}`}
+                      onClick={() => handleSelectSuggestion(s)}
+                      onMouseEnter={() => setActiveIndex(i)}
+                      className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors cursor-pointer ${
+                        isHighlighted ? 'bg-primary/15' : 'hover:bg-primary/10'
+                      }`}
+                    >
+                      <Search size={14} className="text-foreground/40 flex-shrink-0" />
+                      <div className="flex-1 min-w-0 truncate">
+                        <span className="text-sm font-bold text-foreground">{bare}</span>
+                        {s.translation && (
+                          <span className="text-xs text-foreground/50 ml-2 font-medium">{s.translation}</span>
+                        )}
+                      </div>
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md flex-shrink-0 ${g.bg} ${g.text}`}>
+                        {g.label}
+                      </span>
+                    </button>
+                  );
+                })
+              ) : sugLoading ? (
+                <div className="px-4 py-3.5 text-xs font-medium text-foreground/50 animate-pulse flex items-center gap-2">
+                  <Search size={14} className="text-primary" />
+                  <span>Suche nach „{query.trim()}“...</span>
+                </div>
+              ) : (
+                <button
+                  onClick={() => handleSelectWord({ word: query.trim(), translation: '' })}
+                  className="w-full flex items-center justify-between px-4 py-3.5 text-left hover:bg-primary/10 transition-colors cursor-pointer"
+                >
+                  <span className="text-xs font-semibold text-foreground/75">
+                    „{query.trim()}“ direkt nachschlagen
+                  </span>
+                  <ArrowRight size={14} className="text-primary" />
+                </button>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
       </div>
 
       {/* Filter Chips (Properly spaced flex-wrap, NEVER clipping) */}
-      {!hasSearched && (
-        <div className="w-full flex flex-wrap gap-2 pt-1">
-          {[
-            { id: 'all', label: 'Alle Wörter' },
-            { id: 'verbs', label: 'Verben' },
-            { id: 'der', label: 'der (Maskulinum)' },
-            { id: 'die', label: 'die (Femininum)' },
-            { id: 'das', label: 'das (Neutrum)' }
-          ].map(f => (
-            <button
-              key={f.id}
-              onClick={() => setActiveFilter(f.id)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                activeFilter === f.id
-                  ? 'bg-primary text-white shadow-sm'
-                  : 'glass text-foreground/60 hover:text-foreground'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="w-full flex flex-wrap gap-2 pt-1">
+        {[
+          { id: 'all', label: 'Alle Wörter' },
+          { id: 'verbs', label: 'Verben' },
+          { id: 'der', label: 'der (Maskulinum)' },
+          { id: 'die', label: 'die (Femininum)' },
+          { id: 'das', label: 'das (Neutrum)' }
+        ].map(f => (
+          <button
+            key={f.id}
+            onClick={() => setActiveFilter(f.id)}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeFilter === f.id
+                ? 'bg-primary text-white shadow-sm'
+                : 'glass text-foreground/60 hover:text-foreground'
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
 
-      {/* Results / Word List */}
+      {/* Discovery / Category Section (Clean, no duplicate search cards) */}
       <div className="w-full flex flex-col gap-2.5">
-        {hasSearched ? (
-          <>
-            <div className="text-xs font-bold uppercase tracking-wider text-foreground/45 px-1">
-              {results.length} Ergebnis{results.length !== 1 ? 'se' : ''}
+        {activeFilter === 'all' ? (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="glass rounded-3xl p-6 sm:p-8 flex flex-col items-center text-center gap-3 w-full border border-black/[0.04] dark:border-white/[0.05] shadow-sm mt-2"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center text-primary mb-1">
+              <BookOpen size={24} />
             </div>
-
-            {results.length === 0 ? (
-              <div className="glass rounded-2xl p-8 text-center mt-2">
-                <div className="text-3xl mb-2">🔍</div>
-                <p className="font-bold text-foreground text-sm mb-1">Kein Treffer gefunden</p>
-                <p className="text-xs text-foreground/50">
-                  Überprüfe die Schreibweise oder probiere ein Synonym.
-                </p>
-              </div>
-            ) : (
-              results.map((w, i) => (
-                <WordItem
-                  key={`${w.word}-${i}`}
-                  wordEntry={w}
-                  onClick={() => handleSelectWord(w)}
-                />
-              ))
-            )}
-          </>
+            <h3 className="text-base sm:text-lg font-bold text-foreground">
+              Entdecke deutsche Wörter
+            </h3>
+            <p className="text-xs sm:text-sm text-foreground/60 max-w-md leading-relaxed">
+              Tippe einen Begriff ein, um Konjugation, Deklination (alle 4 Fälle), Steigerung und zweisprachige Beispielsätze sofort abzurufen.
+            </p>
+            <div className="flex flex-wrap gap-2 justify-center pt-2">
+              {['Alltag', 'lernen', 'Erfolg', 'groß', 'überhaupt'].map(sample => (
+                <button
+                  key={sample}
+                  onClick={() => {
+                    setQuery(sample);
+                    handleSelectWord({ word: sample, translation: '' });
+                  }}
+                  className="px-3.5 py-1.5 glass rounded-xl text-xs font-semibold text-foreground/75 hover:text-primary hover:border-primary/40 transition-all cursor-pointer shadow-sm"
+                >
+                  {sample}
+                </button>
+              ))}
+            </div>
+          </motion.div>
         ) : (
-          <>
-            {activeFilter === 'all' ? (
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="glass rounded-3xl p-6 sm:p-8 flex flex-col items-center text-center gap-3 w-full border border-black/[0.04] dark:border-white/[0.05] shadow-sm mt-3"
-              >
-                <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center text-primary mb-1">
-                  <BookOpen size={24} />
-                </div>
-                <h3 className="text-base sm:text-lg font-bold text-foreground">
-                  Entdecke deutsche Wörter
-                </h3>
-                <p className="text-xs sm:text-sm text-foreground/60 max-w-md leading-relaxed">
-                  Tippe einen Begriff ein, um Konjugation, Deklination (alle 4 Fälle) und authentische Beispielsätze sofort abzurufen.
-                </p>
-                <div className="flex flex-wrap gap-2 justify-center pt-2">
-                  {['Alltag', 'lernen', 'drücken', 'Erfolg', 'verstehen'].map(sample => (
-                    <button
-                      key={sample}
-                      onClick={() => {
-                        setQuery(sample);
-                        handleSelectWord({ word: sample, translation: '' });
-                      }}
-                      className="px-3.5 py-1.5 glass rounded-xl text-xs font-semibold text-foreground/75 hover:text-primary hover:border-primary/40 transition-all cursor-pointer shadow-sm"
-                    >
-                      {sample}
-                    </button>
-                  ))}
-                </div>
-              </motion.div>
-            ) : (
-              <div className="w-full flex flex-col gap-2.5">
-                <div className="text-xs font-bold uppercase tracking-wider text-foreground/45 px-1">
-                  {activeFilter === 'verbs' ? 'Verben' : `Nomen mit ${activeFilter}`}
-                </div>
-                {featured.slice(0, 10).map((w, i) => (
-                  <WordItem
-                    key={`${w.word}-${i}`}
-                    wordEntry={w}
-                    onClick={() => handleSelectWord(w)}
-                  />
-                ))}
-              </div>
-            )}
-          </>
+          <div className="w-full flex flex-col gap-2.5">
+            <div className="text-xs font-bold uppercase tracking-wider text-foreground/45 px-1">
+              {activeFilter === 'verbs' ? 'Verben' : `Nomen mit ${activeFilter}`}
+            </div>
+            {featured.slice(0, 10).map((w, i) => (
+              <WordItem
+                key={`${w.word}-${i}`}
+                wordEntry={w}
+                onClick={() => handleSelectWord(w)}
+              />
+            ))}
+          </div>
         )}
       </div>
 

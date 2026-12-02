@@ -189,22 +189,22 @@ const Sidebar = React.memo(({
           </div>
 
           {/* Secondary utilities row: Tour & Dedicated Theme Switch */}
-          <div className="flex items-center justify-between text-xs text-foreground/60 pt-2 border-t border-black/[0.04] dark:border-white/[0.05] px-1">
+          <div className="flex items-center justify-between gap-3 text-xs text-foreground/60 pt-2.5 border-t border-black/[0.04] dark:border-white/[0.05] px-1">
             <button
               onClick={() => {
                 onOpenWalkthrough?.();
                 setShowCalendarPopup(false);
               }}
-              className="flex items-center gap-2 hover:text-foreground transition-colors cursor-pointer text-xs font-semibold"
+              className="flex items-center gap-2 hover:text-foreground transition-colors cursor-pointer text-xs font-semibold whitespace-nowrap"
               title="Einführungstour öffnen"
             >
-              <HelpCircle size={15} />
+              <HelpCircle size={15} className="flex-shrink-0" />
               <span>Tour &amp; Hilfe</span>
             </button>
 
             <button
               onClick={toggleTheme}
-              className="flex items-center gap-1.5 px-3 py-1.5 glass rounded-xl text-xs font-bold text-foreground/80 hover:text-foreground transition-all cursor-pointer shadow-sm hover:border-primary/30"
+              className="flex items-center gap-1.5 px-3 py-1.5 glass rounded-xl text-xs font-bold text-foreground/80 hover:text-foreground transition-all cursor-pointer shadow-sm hover:border-primary/30 whitespace-nowrap flex-shrink-0"
               aria-label="Design umschalten"
               title={theme === 'light' ? 'Zu Dunkelmodus wechseln' : 'Zu Hellmodus wechseln'}
             >

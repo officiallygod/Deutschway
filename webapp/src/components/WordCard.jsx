@@ -1,5 +1,5 @@
-import React from 'react';
-import { ChevronLeft, ChevronRight, BookOpen } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { ChevronLeft, ChevronRight, BookOpen, Eye, EyeOff } from 'lucide-react';
 import { getGenderInfo } from '../utils/grammarEngine';
 import { motion, AnimatePresence } from 'framer-motion';
 import InteractiveSentence from './InteractiveSentence';
@@ -16,6 +16,13 @@ const WordCard = React.memo(({
   isSessionComplete,
   onOpenDictionaryWord
 }) => {
+  const [recallMode, setRecallMode] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+
+  useEffect(() => {
+    setRevealed(false);
+  }, [currentIndex]);
+
   if (!word) return null;
 
   const isLastWord = currentIndex === totalWords - 1;
@@ -70,8 +77,25 @@ const WordCard = React.memo(({
               <span className="gender-badge opacity-0">...</span>
             )}
 
-            {/* Quick Action Group: Dictionary Link + Audio Hover Slider */}
+            {/* Quick Action Group: Active Recall Toggle + Dictionary Link + Audio Hover Slider */}
             <div className="flex items-center gap-2">
+              <button
+                onClick={() => {
+                  setRecallMode(r => !r);
+                  setRevealed(false);
+                }}
+                className={`h-10 px-3 rounded-full glass border flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer shadow-sm ${
+                  recallMode
+                    ? 'bg-primary text-white border-primary'
+                    : 'border-white/20 dark:border-white/10 text-foreground/60 hover:text-primary'
+                }`}
+                title="Aktives Abrufen (Übersetzung zum Testen verbergen)"
+                aria-label="Aktives Abrufen umschalten"
+              >
+                {recallMode ? <EyeOff size={15} /> : <Eye size={15} />}
+                <span className="hidden sm:inline">{recallMode ? 'Test aktiv' : 'Testen'}</span>
+              </button>
+
               <button
                 onClick={() => onOpenDictionaryWord && onOpenDictionaryWord(word)}
                 className="w-10 h-10 rounded-full glass border border-white/20 dark:border-white/10 flex items-center justify-center text-foreground/60 hover:text-primary transition-colors cursor-pointer shadow-sm"
@@ -87,7 +111,16 @@ const WordCard = React.memo(({
 
           <div className="word-title text-center">
             <h2>{word.word}</h2>
-            <p>{word.translation}</p>
+            {recallMode && !revealed ? (
+              <button
+                onClick={() => setRevealed(true)}
+                className="mt-2 px-4 py-1.5 rounded-xl bg-primary/10 text-primary text-xs font-bold hover:bg-primary/20 transition-colors cursor-pointer"
+              >
+                Bedeutung aufdecken
+              </button>
+            ) : (
+              <p>{word.translation}</p>
+            )}
           </div>
 
           <div className="example-section">
@@ -98,7 +131,9 @@ const WordCard = React.memo(({
                 onSelectWord={onOpenDictionaryWord}
               />
             </div>
-            <div className="translation">{word.exampleTranslation}</div>
+            <div className={`translation transition-all duration-200 ${recallMode && !revealed ? 'blur-sm select-none opacity-40' : ''}`}>
+              {word.exampleTranslation}
+            </div>
 
             <div className="grammar-breakdown">
               <strong>Grammatik:</strong>
@@ -126,7 +161,7 @@ const WordCard = React.memo(({
                 onClick={() => onOpenDictionaryWord && onOpenDictionaryWord(word)}
                 className="text-xs font-bold text-primary hover:underline underline-offset-4 cursor-pointer"
               >
-                Formen, Konjugation & Wiktionary-Bedeutungen anzeigen →
+                Formen, Konjugation & Bedeutungen anzeigen →
               </button>
             </div>
           </div>

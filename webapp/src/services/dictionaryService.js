@@ -9,8 +9,16 @@
  */
 
 import wordsData from '../data/words.json';
+import {
+  resolveInflectedInput,
+  buildNounGrammar,
+  buildAdjectiveGrammar,
+  buildVerbGrammar,
+  buildPronounGrammar,
+  getClauseSyntaxRule,
+} from '../utils/grammarEngine';
 
-const CACHE_PREFIX = 'dict_cache_v4_';
+const CACHE_PREFIX = 'dict_cache_v5_';
 const CACHE_TTL = 7 * 24 * 60 * 60 * 1000; // 7 days
 const memCache = new Map();
 
@@ -20,7 +28,7 @@ if (typeof localStorage !== 'undefined') {
     const keysToRemove = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key && (key.startsWith('dict_cache_v1_') || key.startsWith('dict_cache_v2_') || key.startsWith('dict_cache_v3_'))) {
+      if (key && /^dict_cache_v[1-4]_/.test(key)) {
         keysToRemove.push(key);
       }
     }
@@ -358,6 +366,14 @@ export const COMMON_WORD_BANK = new Map([
   ['allein', 'alone'],
   ['vielleicht', 'maybe / perhaps'],
   ['genau', 'exactly'],
+  ['überhaupt', 'at all / in general / anyway'],
+  ['eigentlich', 'actually / really'],
+  ['übrigens', 'by the way'],
+  ['deshalb', 'therefore'],
+  ['trotzdem', 'nevertheless / anyway'],
+  ['außerdem', 'besides / moreover'],
+  ['natürlich', 'of course / natural'],
+  ['besonders', 'especially'],
 
   // Prepositions & Connectors
   ['mit', 'with (dative)'],
@@ -566,38 +582,60 @@ export function getSmartExplainer(wordStr) {
 
   // Prefix analysis
   const prefixes = [
+    { p: 'über-', meaning: 'Überquerung, Übermaß oder Abstraktion (z.B. überhaupt, überraschen, übersetzen)' },
     { p: 'ver-', meaning: 'Veränderung, Fehler oder Abschluss (z.B. vertrauen, vergessen, verbessern)' },
     { p: 'unter-', meaning: 'Unterordnung, Richtung nach unten oder Stützung (z.B. unterstützen, unternehmen)' },
     { p: 'auf-', meaning: 'Beginn, Öffnung oder Richtung nach oben (z.B. aufstehen, aufpassen)' },
+    { p: 'aus-', meaning: 'Bewegung nach außen oder Abschluss (z.B. ausgehen, auswählen)' },
+    { p: 'ein-', meaning: 'Bewegung nach innen oder Beginn (z.B. einkaufen, einladen)' },
+    { p: 'vor-', meaning: 'zeitlich/räumlich davor oder Planung (z.B. vorbereiten, vorstellen)' },
+    { p: 'nach-', meaning: 'Wiederholung, Folgen oder Prüfung (z.B. nachdenken, nachschlagen)' },
+    { p: 'mit-', meaning: 'Gemeinsamkeit oder Begleitung (z.B. mitmachen, mitnehmen)' },
     { p: 'ab-', meaning: 'Trennung oder Reduktion (z.B. abhängen, abnehmen)' },
     { p: 'ent-', meaning: 'Beginn oder Wegnahme (z.B. entscheiden, entwickeln, entstehen)' },
     { p: 'be-', meaning: 'Macht ein Verb transitiv, fokussiert auf ein Objekt (z.B. beantworten, beschreiben)' },
     { p: 'zer-', meaning: 'Zerstörung oder Auflösung (z.B. zerstören, zerreißen)' },
+    { p: 'un-', meaning: 'Verneinung oder Gegenteil (z.B. unmöglich, unsicher)' },
   ];
 
   for (const { p, meaning } of prefixes) {
     const rawP = p.replace('-', '');
-    if (bare.toLowerCase().startsWith(rawP)) {
+    if (bare.toLowerCase().startsWith(rawP) && bare.length > rawP.length + 2) {
       return {
         type: 'Präfix-Analyse',
         badge: p,
-        note: `Beginnt mit '${p}': Signaliert ${meaning}.`
+        note: `Beginnt mit ‚${p}‘: Signaliert ${meaning}.`
       };
     }
   }
 
-  // Suffix analysis for Nouns
+  // Suffix analysis for Nouns & Adjectives
   if (bare.endsWith('ung')) {
-    return { type: 'Endung-Regel', badge: '-ung', note: "Nomen mit '-ung' sind im Deutschen immer feminin (die) und bilden den Plural mit '-en'." };
+    return { type: 'Endung-Regel', badge: '-ung', note: "Nomen mit ‚-ung‘ sind im Deutschen immer feminin (die) und bilden den Plural mit ‚-en‘." };
   }
   if (bare.endsWith('keit') || bare.endsWith('heit')) {
-    return { type: 'Endung-Regel', badge: '-keit / -heit', note: "Abstrakte Nomen auf '-keit' oder '-heit' sind ausnahmslos feminin (die)." };
+    return { type: 'Endung-Regel', badge: '-keit / -heit', note: "Abstrakte Nomen auf ‚-keit‘ oder ‚-heit‘ sind ausnahmslos feminin (die)." };
   }
   if (bare.endsWith('schaft')) {
-    return { type: 'Endung-Regel', badge: '-schaft', note: "Nomen mit '-schaft' beschreiben Beziehungen oder Gruppen und sind immer feminin (die)." };
+    return { type: 'Endung-Regel', badge: '-schaft', note: "Nomen mit ‚-schaft‘ beschreiben Beziehungen oder Gruppen und sind immer feminin (die)." };
+  }
+  if (bare.endsWith('tion') || bare.endsWith('tät')) {
+    return { type: 'Endung-Regel', badge: '-tion / -tät', note: "Fremdwörter auf ‚-tion‘ oder ‚-tät‘ sind immer feminin (die)." };
   }
   if (bare.endsWith('chen') || bare.endsWith('lein')) {
-    return { type: 'Endung-Regel', badge: 'Diminutiv', note: "Verkleinerungsformen mit '-chen' oder '-lein' sind stets neutral (das)." };
+    return { type: 'Endung-Regel', badge: 'Diminutiv', note: "Verkleinerungsformen mit ‚-chen‘ oder ‚-lein‘ sind stets neutral (das)." };
+  }
+  if (bare.endsWith('ment') || bare.endsWith('tum')) {
+    return { type: 'Endung-Regel', badge: '-ment / -tum', note: "Nomen auf ‚-ment‘ oder ‚-tum‘ sind fast immer neutral (das)." };
+  }
+  if (bare.endsWith('lich') || bare.endsWith('ig')) {
+    return { type: 'Wortbildung', badge: '-lich / -ig', note: "Typische Adjektiv-Endung: Bildet aus Nomen oder Verben beschreibende Adjektive." };
+  }
+  if (bare.endsWith('bar')) {
+    return { type: 'Wortbildung', badge: '-bar', note: "Die Endung ‚-bar‘ bedeutet ‚kann gemacht werden‘ (wie ‚-able‘ im Englischen, z.B. machbar)." };
+  }
+  if (bare.endsWith('los')) {
+    return { type: 'Wortbildung', badge: '-los', note: "Die Endung ‚-los‘ bedeutet ‚ohne‘ (wie ‚-less‘ im Englischen, z.B. kostenlos)." };
   }
 
   return null;
@@ -621,8 +659,37 @@ export function getFeaturedByCategory() {
 
 // ─── Wiktionary API ────────────────────────────────────────────────────────
 const WIKI_API = 'https://en.wiktionary.org/api/rest_v1/page/definition';
+const WIKI_TITLE_SEARCH_API = 'https://en.wiktionary.org/w/rest.php/v1/search/title';
 
-async function fetchWiktionary(word, lang = 'de') {
+/**
+ * Live title search via Wiktionary REST v1 (handles ASCII-to-Umlaut like uberhaupt -> überhaupt)
+ */
+export async function searchWiktionaryTitles(query, limit = 8) {
+  const q = (query || '').trim();
+  if (q.length < 2) return [];
+  const cacheKey = `title_search:${q.toLowerCase()}:${limit}`;
+  if (memCache.has(cacheKey)) return memCache.get(cacheKey);
+
+  try {
+    const res = await fetch(
+      `${WIKI_TITLE_SEARCH_API}?q=${encodeURIComponent(q)}&limit=${limit}`,
+      { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(4000) }
+    );
+    if (!res.ok) return [];
+    const json = await res.json();
+    const pages = (json.pages || []).map(p => ({
+      word: p.title,
+      translation: p.description && !p.description.toLowerCase().includes('wiktionary') ? p.description : '',
+      isLive: true,
+    }));
+    memCache.set(cacheKey, pages);
+    return pages;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchWiktionaryRaw(word, lang = 'de') {
   try {
     const res = await fetch(`${WIKI_API}/${encodeURIComponent(word)}`, {
       headers: { Accept: 'application/json' },
@@ -635,13 +702,16 @@ async function fetchWiktionary(word, lang = 'de') {
 
     const definitions = [];
     for (const entry of entries.slice(0, 3)) {
-      const defs = (entry.definitions || []).slice(0, 4).map(d => ({
-        definition: stripHtml(d.definition),
-        examples: (d.parsedExamples || d.examples || [])
-          .slice(0, 3)
-          .map(e => stripHtml(typeof e === 'string' ? e : e.example || ''))
-          .filter(Boolean),
-      }));
+      const defs = (entry.definitions || [])
+        .slice(0, 4)
+        .map(d => ({
+          definition: stripHtml(d.definition),
+          examples: (d.parsedExamples || d.examples || [])
+            .slice(0, 3)
+            .map(e => stripHtml(typeof e === 'string' ? e : e.example || ''))
+            .filter(Boolean),
+        }))
+        .filter(d => d.definition && d.definition.length > 1);
       if (defs.length) definitions.push({ pos: entry.partOfSpeech || '', defs });
     }
     return definitions.length ? definitions : null;
@@ -650,7 +720,106 @@ async function fetchWiktionary(word, lang = 'de') {
   }
 }
 
-// ─── Grammar conjugations and declensions ────────────────────────────────────
+function generateUmlautCandidates(word) {
+  const candidates = new Set([word]);
+  const cap = word.charAt(0).toUpperCase() + word.slice(1);
+  candidates.add(cap);
+  candidates.add(word.toLowerCase());
+
+  // Common ASCII-to-German umlaut/ß substitutions for English keyboards
+  const replacements = [
+    [/ue/g, 'ü'],
+    [/ae/g, 'ä'],
+    [/oe/g, 'ö'],
+    [/ss/g, 'ß'],
+    [/u/g, 'ü'],
+    [/a/g, 'ä'],
+    [/o/g, 'ö'],
+  ];
+
+  for (const base of [word, cap, word.toLowerCase()]) {
+    for (const [pattern, char] of replacements) {
+      // Replace first occurrence
+      const first = base.replace(pattern, char);
+      if (first !== base) candidates.add(first);
+      // Replace all occurrences
+      const all = base.replace(new RegExp(pattern.source, 'g'), char);
+      if (all !== base) candidates.add(all);
+    }
+  }
+
+  return Array.from(candidates).slice(0, 10);
+}
+
+async function fetchWiktionary(word, lang = 'de') {
+  if (!word) return null;
+  const clean = word.trim();
+  const candidates = generateUmlautCandidates(clean);
+
+  for (const candidate of candidates) {
+    const res = await fetchWiktionaryRaw(candidate, lang);
+    if (res) return { definitions: res, matchedWord: candidate };
+  }
+  return null;
+}
+
+// ─── Grammar conjugations, declensions & adjective comparison ────────────────
+const IRREGULAR_ADJECTIVES = {
+  groß: { comparative: 'größer', superlative: 'am größten' },
+  gut: { comparative: 'besser', superlative: 'am besten' },
+  viel: { comparative: 'mehr', superlative: 'am meisten' },
+  hoch: { comparative: 'höher', superlative: 'am höchsten' },
+  nah: { comparative: 'näher', superlative: 'am nächsten' },
+  gern: { comparative: 'lieber', superlative: 'am liebsten' },
+  alt: { comparative: 'älter', superlative: 'am ältesten' },
+  jung: { comparative: 'jünger', superlative: 'am jüngsten' },
+  klein: { comparative: 'kleiner', superlative: 'am kleinsten' },
+  stark: { comparative: 'stärker', superlative: 'am stärksten' },
+  lang: { comparative: 'länger', superlative: 'am längsten' },
+  kurz: { comparative: 'kürzer', superlative: 'am kürzesten' },
+  warm: { comparative: 'wärmer', superlative: 'am wärmsten' },
+  kalt: { comparative: 'kälter', superlative: 'am kältesten' },
+};
+
+function buildAdjectiveForms(wordStr) {
+  const base = wordStr.replace(/^(der|die|das)\s+/i, '').trim().toLowerCase();
+  if (IRREGULAR_ADJECTIVES[base]) {
+    return { positive: base, ...IRREGULAR_ADJECTIVES[base] };
+  }
+  const stem = base.endsWith('e') ? base.slice(0, -1) : base;
+  const supSuffix =
+    base.endsWith('t') || base.endsWith('d') || base.endsWith('s') || base.endsWith('ß') || base.endsWith('z') || base.endsWith('sch')
+      ? 'esten'
+      : 'sten';
+  return {
+    positive: base,
+    comparative: `${stem}er`,
+    superlative: `am ${base}${supSuffix}`,
+  };
+}
+
+/** Fetch German noun gender (m/f/n) from Wiktionary REST page source when not in local data */
+async function fetchGermanNounGender(word) {
+  try {
+    const res = await fetch(
+      `https://en.wiktionary.org/w/rest.php/v1/page/${encodeURIComponent(word)}`,
+      { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(3500) }
+    );
+    if (!res.ok) return null;
+    const json = await res.json();
+    const src = json.source || '';
+    const match = src.match(/\{\{de-noun\|([mfn])/i);
+    if (!match) return null;
+    const g = match[1].toLowerCase();
+    if (g === 'm') return { article: 'der', gender: 'masculine', label: 'Maskulinum' };
+    if (g === 'f') return { article: 'die', gender: 'feminine', label: 'Femininum' };
+    if (g === 'n') return { article: 'das', gender: 'neuter', label: 'Neutrum' };
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function detectGender(wordStr) {
   if (/^der\s/i.test(wordStr)) return { article: 'der', gender: 'masculine', label: 'Maskulinum' };
   if (/^die\s/i.test(wordStr)) return { article: 'die', gender: 'feminine', label: 'Femininum' };
@@ -752,72 +921,260 @@ function buildNounForms(wordStr) {
   };
 }
 
-// ─── Main lookupWord ───────────────────────────────────────────────────────
-export async function lookupWord(query, lang = 'de') {
-  const q = (query || '').trim();
-  if (!q) return null;
-  const cacheKey = `${lang}:${q.toLowerCase()}`;
+// ─── Mastery / SRS Confidence Tracking ───────────────────────────────────────
+const MASTERY_KEY = 'deutschway_word_mastery_v1';
 
-  if (memCache.has(cacheKey)) return memCache.get(cacheKey);
-  const cached = getCached(cacheKey);
-  if (cached) {
-    memCache.set(cacheKey, cached);
-    return cached;
-  }
-
-  const local = findLocalWord(q);
-  const wordStr = local ? local.word : q;
-  const bareWord = wordStr.replace(/^(der|die|das)\s+/i, '').trim();
-  const genderInfo = detectGender(wordStr);
-  const isNoun = !!genderInfo;
-  const isVerb = !isNoun && (wordStr.endsWith('en') || wordStr.endsWith('ern') || wordStr.endsWith('eln'));
-
-  // Wiktionary definitions
-  let wiktDefs = null;
+export function getWordMastery(word) {
+  if (!word) return null;
   try {
-    wiktDefs = await fetchWiktionary(bareWord, lang);
+    const map = JSON.parse(localStorage.getItem(MASTERY_KEY) || '{}');
+    return map[word.toLowerCase().trim()] || null;
+  } catch {
+    return null;
+  }
+}
+
+export function setWordMastery(word, level) {
+  if (!word) return;
+  try {
+    const map = JSON.parse(localStorage.getItem(MASTERY_KEY) || '{}');
+    map[word.toLowerCase().trim()] = { level, updatedAt: Date.now() };
+    localStorage.setItem(MASTERY_KEY, JSON.stringify(map));
   } catch {
     // ignore
   }
+}
 
-  // Collect and sanitize additional examples
-  const additionalExamples = [];
+// ─── Secondary Free Corpus API: Tatoeba Bilingual Sentences ──────────────────
+async function fetchTatoebaExamples(word) {
+  if (!word || word.length < 2) return [];
+  try {
+    const res = await fetch(
+      `https://tatoeba.org/en/api_v0/search?from=deu&to=eng&query=${encodeURIComponent(word)}&sort=relevance`,
+      { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(4000) }
+    );
+    if (!res.ok) return [];
+    const json = await res.json();
+    const results = json?.results || [];
+    const pairs = [];
+    for (const item of results) {
+      if (pairs.length >= 4) break;
+      const german = stripHtml(item.text || '');
+      const engObj = item.translations?.flat()?.find(t => t.lang === 'eng' && t.text);
+      const english = engObj ? stripHtml(engObj.text) : null;
+      if (german && english && german.length > 6 && german.length < 160) {
+        pairs.push({ german, english, source: 'Tatoeba' });
+      }
+    }
+    return pairs;
+  } catch {
+    return [];
+  }
+}
+
+// ─── Free MyMemory API for Bilingual Sentence Translation ─────────────────────
+async function translateSentence(deText) {
+  if (!deText || deText.length < 5) return null;
+  const cacheKey = `tr_${deText.slice(0, 60)}`;
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const res = await fetch(
+      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(deText)}&langpair=de|en`,
+      { signal: AbortSignal.timeout(3500) }
+    );
+    if (!res.ok) return null;
+    const json = await res.json();
+    const translated = json?.responseData?.translatedText;
+    if (translated && translated.toLowerCase() !== deText.toLowerCase()) {
+      setCache(cacheKey, translated);
+      return translated;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// ─── Main lookupWord (Dual-API + Multi-POS + Lemma Resolution) ────────────────
+const POS_LABEL_DE = {
+  noun: 'Nomen',
+  'proper noun': 'Eigenname',
+  verb: 'Verb',
+  adjective: 'Adjektiv',
+  adverb: 'Adverb',
+  pronoun: 'Pronomen',
+  determiner: 'Artikel / Pronomen',
+  conjunction: 'Konjunktion',
+  preposition: 'Präposition',
+  particle: 'Partikel',
+  interjection: 'Interjektion',
+};
+
+export async function lookupWord(query, lang = 'de') {
+  const rawQ = (query || '').trim();
+  if (!rawQ) return null;
+
+  // 1. Resolve inflected forms (e.g. "größer" -> "groß", "ging" -> "gehen")
+  const inflected = resolveInflectedInput(rawQ);
+  const effectiveQ = inflected ? inflected.lemma : rawQ;
+  const cacheKey = `${lang}:${effectiveQ.toLowerCase()}`;
+
+  if (memCache.has(cacheKey)) {
+    const cachedMem = memCache.get(cacheKey);
+    return inflected ? { ...cachedMem, lemmaBanner: inflected } : cachedMem;
+  }
+  const cached = getCached(cacheKey);
+  if (cached) {
+    memCache.set(cacheKey, cached);
+    return inflected ? { ...cached, lemmaBanner: inflected } : cached;
+  }
+
+  const local = findLocalWord(effectiveQ);
+  const wordStr = local ? local.word : effectiveQ;
+  const bareWord = wordStr.replace(/^(der|die|das)\s+/i, '').trim();
+  const localGender = detectGender(wordStr);
+
+  // 2. Parallel Dual-API Fetch (Wiktionary + Tatoeba) via Promise.allSettled
+  const [wiktSettled, tatoebaSettled] = await Promise.allSettled([
+    fetchWiktionary(bareWord, lang),
+    fetchTatoebaExamples(bareWord),
+  ]);
+
+  const wiktRes = wiktSettled.status === 'fulfilled' ? wiktSettled.value : null;
+  const wiktDefs = wiktRes?.definitions || null;
+  const matchedWiktWord = wiktRes?.matchedWord || null;
+  const tatoebaPairs = tatoebaSettled.status === 'fulfilled' ? tatoebaSettled.value : [];
+
+  const finalWord = !local && matchedWiktWord ? matchedWiktWord : wordStr;
+  const finalBare = finalWord.replace(/^(der|die|das)\s+/i, '').trim();
+
+  // 3. Collect Wiktionary examples & translate fallback if Tatoeba returned < 2
+  const wiktRawExamples = [];
   if (wiktDefs) {
     for (const group of wiktDefs) {
       for (const def of group.defs) {
         for (const ex of def.examples) {
           const cleanEx = stripHtml(ex);
-          const isSingleWord = !cleanEx.includes(' ') || cleanEx.toLowerCase() === bareWord.toLowerCase();
-          if (cleanEx && cleanEx.length > 8 && !isSingleWord && !additionalExamples.includes(cleanEx)) {
-            additionalExamples.push(cleanEx);
+          const isSingleWord = !cleanEx.includes(' ') || cleanEx.toLowerCase() === finalBare.toLowerCase();
+          if (cleanEx && cleanEx.length > 8 && !isSingleWord && !wiktRawExamples.includes(cleanEx)) {
+            wiktRawExamples.push(cleanEx);
           }
         }
       }
     }
   }
 
-  const smartExplainer = getSmartExplainer(wordStr);
+  let additionalExamples = [...tatoebaPairs];
+  if (additionalExamples.length < 3 && wiktRawExamples.length > 0) {
+    const needed = wiktRawExamples.slice(0, 3 - additionalExamples.length);
+    const translated = await Promise.all(
+      needed.map(async (german) => ({
+        german,
+        english: await translateSentence(german),
+      }))
+    );
+    additionalExamples = [...additionalExamples, ...translated];
+  }
+
+  // 4. Determine all Parts of Speech (Multi-POS Tabs)
+  const rawPosGroups = wiktDefs && wiktDefs.length > 0 ? wiktDefs : [];
+  const hasNounPos = !!localGender || rawPosGroups.some(g => g.pos?.toLowerCase() === 'noun');
+  let resolvedGender = localGender;
+  if (hasNounPos && !resolvedGender) {
+    resolvedGender = await fetchGermanNounGender(finalBare);
+  }
+
+  const buildRoleObject = (posRaw, defsForPos) => {
+    const posKey = (posRaw || '').toLowerCase();
+    const isNoun = posKey === 'noun' || (posKey === '' && !!resolvedGender);
+    const isVerb = posKey === 'verb' || (posKey === '' && !isNoun && /(en|ern|eln)$/i.test(finalBare));
+    const isAdjective = posKey === 'adjective';
+    const isAdverb = posKey === 'adverb';
+    const isPronoun = posKey === 'pronoun' || posKey === 'determiner' || !!buildPronounGrammar(finalBare);
+    const isConjunction = posKey === 'conjunction';
+
+    const roleDisplayWord =
+      isNoun && resolvedGender && !/^(der|die|das)\s/i.test(finalWord)
+        ? `${resolvedGender.article} ${finalBare}`
+        : finalWord;
+
+    return {
+      id: posKey || 'primary',
+      posKey,
+      label: isNoun && resolvedGender ? `Nomen (${resolvedGender.article})` : POS_LABEL_DE[posKey] || (isVerb ? 'Verb' : 'Wort'),
+      badgeLabel: isNoun && resolvedGender ? resolvedGender.label : POS_LABEL_DE[posKey] || (isVerb ? 'Verb' : 'Wort'),
+      displayWord: roleDisplayWord,
+      genderInfo: isNoun ? resolvedGender : null,
+      isNoun,
+      isVerb,
+      isAdjective,
+      isAdverb,
+      isPronoun,
+      isConjunction,
+      definitions: defsForPos,
+      nounForms: isNoun && resolvedGender ? buildNounGrammar(roleDisplayWord, resolvedGender) : null,
+      verbForms: isVerb ? buildVerbGrammar(finalBare) : null,
+      adjectiveForms: isAdjective ? buildAdjectiveGrammar(finalBare) : null,
+      pronounGrid: isPronoun ? buildPronounGrammar(finalBare) : null,
+      clauseSyntax: getClauseSyntaxRule(finalBare, posKey),
+    };
+  };
+
+  let posRoles = [];
+  if (rawPosGroups.length > 0) {
+    const grouped = new Map();
+    for (const g of rawPosGroups) {
+      const k = (g.pos || 'word').toLowerCase();
+      if (!grouped.has(k)) grouped.set(k, []);
+      grouped.get(k).push(g);
+    }
+    for (const [k, groups] of grouped.entries()) {
+      posRoles.push(buildRoleObject(k, groups));
+    }
+  } else {
+    const inferredPos = localGender
+      ? 'noun'
+      : buildPronounGrammar(finalBare)
+      ? 'pronoun'
+      : getClauseSyntaxRule(finalBare, '')
+      ? 'adverb'
+      : /(en|ern|eln)$/i.test(finalBare)
+      ? 'verb'
+      : 'word';
+    posRoles.push(buildRoleObject(inferredPos, []));
+  }
+
+  const primaryRole = posRoles[0];
+  const smartExplainer = getSmartExplainer(finalWord);
+  const wiktSummary = wiktDefs?.[0]?.defs?.[0]?.definition || null;
 
   const result = {
-    word: wordStr,
-    bareWord,
-    translation: local?.translation || null,
-    genderInfo,
-    isNoun,
-    isVerb,
+    word: primaryRole.displayWord,
+    bareWord: finalBare,
+    translation: local?.translation || wiktSummary || null,
+    genderInfo: primaryRole.genderInfo,
+    posLabel: primaryRole.badgeLabel,
+    isNoun: primaryRole.isNoun,
+    isVerb: primaryRole.isVerb,
+    isAdjective: primaryRole.isAdjective,
+    isAdverb: primaryRole.isAdverb,
     example: local?.example ? stripHtml(local.example) : null,
     exampleTranslation: local?.exampleTranslation ? stripHtml(local.exampleTranslation) : null,
     grammarNote: local?.grammarNote || null,
     synonyms: local?.synonyms || [],
-    verbForms: isVerb ? buildVerbForms(wordStr) : null,
-    nounForms: isNoun ? buildNounForms(wordStr) : null,
+    verbForms: primaryRole.verbForms,
+    nounForms: primaryRole.nounForms,
+    adjectiveForms: primaryRole.adjectiveForms,
     definitions: wiktDefs || [],
-    additionalExamples: additionalExamples.slice(0, 4),
+    additionalExamples,
     smartExplainer,
+    posRoles,
     sourceLang: lang,
   };
 
   memCache.set(cacheKey, result);
   setCache(cacheKey, result);
-  return result;
+  return inflected ? { ...result, lemmaBanner: inflected } : result;
 }

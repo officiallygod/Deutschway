@@ -297,48 +297,45 @@ function App() {
         </AnimatePresence>
 
         {/* Top Floating Action Bar */}
-        <div className="top-bar flex justify-between items-center w-full px-4 sm:px-8 pt-4 absolute top-0 left-0 z-40">
-          <div className="left-controls flex items-center gap-2.5">
-            {showBackButton ? (
-              <motion.button
-                whileTap={{ scale: 0.9 }}
-                className="icon-btn flex items-center justify-center w-11 h-11 bg-white/60 dark:bg-white/10 backdrop-blur-md rounded-full shadow-sm text-foreground hover:bg-black/5 dark:hover:bg-white/20 transition-all cursor-pointer"
-                onClick={handleTopBack}
-                aria-label="Zurück"
-                title="Zurück"
-              >
-                <ArrowLeft size={22} />
-              </motion.button>
-            ) : (
-              <motion.button
-                whileTap={{ scale: 0.9 }}
-                className="icon-btn flex items-center justify-center w-11 h-11 bg-white/60 dark:bg-white/10 backdrop-blur-md rounded-full shadow-sm text-foreground hover:bg-black/5 dark:hover:bg-white/20 transition-all cursor-pointer"
-                onClick={() => setSidebarOpen(!sidebarOpen)}
-                aria-label="Menü öffnen"
-                title="Menü"
-              >
-                <Menu size={22} />
-              </motion.button>
-            )}
+        <div className="top-bar flex justify-between items-center w-full px-4 sm:px-8 pt-4 absolute top-0 left-0 z-40 pointer-events-none">
+          <div className="left-controls flex items-center gap-2.5 pointer-events-auto">
+            {/* Always show Hamburger Menu */}
+            <motion.button
+              whileTap={{ scale: 0.9 }}
+              className="icon-btn flex items-center justify-center w-11 h-11 bg-white/60 dark:bg-white/10 backdrop-blur-md rounded-full shadow-sm text-foreground hover:bg-black/5 dark:hover:bg-white/20 transition-all cursor-pointer"
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              aria-label="Menü öffnen"
+              title="Menü"
+            >
+              <Menu size={22} />
+            </motion.button>
 
-            {/* Quick Dictionary Toggle Button with Badge (Only shown outside of dictionary to avoid header collisions) */}
-            {page !== PAGE.DICTIONARY && (
-              <motion.button
-                whileTap={{ scale: 0.9 }}
-                onClick={openDictionary}
-                className="flex items-center gap-2 px-3.5 h-11 backdrop-blur-md rounded-full shadow-sm transition-all cursor-pointer bg-white/60 dark:bg-white/10 text-foreground hover:bg-black/5 dark:hover:bg-white/20"
-                aria-label="Wörterbuch öffnen"
-                title="Wörterbuch öffnen"
-              >
-                <BookOpen size={19} />
-                <span className="text-xs font-bold hidden sm:inline">
-                  Wörterbuch
-                </span>
-              </motion.button>
-            )}
+            {/* Toggle between Daily Words (Lektion) and Dictionary (Wörterbuch) */}
+            <motion.button
+              whileTap={{ scale: 0.9 }}
+              onClick={() => {
+                if (page === PAGE.DICTIONARY) {
+                  openHome();
+                } else {
+                  openDictionary();
+                }
+              }}
+              className={`flex items-center gap-2 px-3.5 h-11 backdrop-blur-md rounded-full shadow-sm transition-all cursor-pointer ${
+                page === PAGE.DICTIONARY
+                  ? 'bg-primary text-white shadow-md'
+                  : 'bg-white/60 dark:bg-white/10 text-foreground hover:bg-black/5 dark:hover:bg-white/20'
+              }`}
+              aria-label={page === PAGE.DICTIONARY ? 'Zur Lektion wechseln' : 'Wörterbuch öffnen'}
+              title={page === PAGE.DICTIONARY ? 'Zur Lektion wechseln' : 'Wörterbuch öffnen'}
+            >
+              <BookOpen size={19} />
+              <span className="text-xs font-bold hidden sm:inline">
+                {page === PAGE.DICTIONARY ? 'Lektion' : 'Wörterbuch'}
+              </span>
+            </motion.button>
           </div>
 
-          <div className="right-controls flex items-center gap-3">
+          <div className="right-controls flex items-center gap-3 pointer-events-auto">
             <FunFactWidget />
           </div>
         </div>
